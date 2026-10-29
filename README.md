@@ -50,7 +50,7 @@ flowchart LR
 | **3 · Judge it** | [8. How good is it?](#8-how-good-is-it) |
 | **4 · Test it** | [9. Tests](#9-tests) |
 | **5 · Understand it** | [10. Why it's built this way](#10-why-its-built-this-way) · [11. How it was set up](#11-how-it-was-set-up) |
-| **6 · Keep it running** | [12. Optimisation](#12-optimisation) · [13. Maintenance](#13-maintenance) · [14. Troubleshooting](#14-troubleshooting) · [15. Reference](#15-reference) |
+| **6 · Keep it running** | [12. Optimisation](#12-optimisation) · [13. Maintenance](#13-maintenance) ([git and the project repositories](#135-git-this-repository-and-the-five-project-repositories)) · [14. Troubleshooting](#14-troubleshooting) · [15. Reference](#15-reference) |
 
 ---
 
@@ -971,6 +971,33 @@ rm ~/.local/bin/{cmake,ctest,llm,llm-doctor,git-ai-commit,qbuild,docchat,docchat
 
 ---
 
+### 13.5 Git: this repository and the five project repositories
+
+The setup (`bin/`, `docs/`, `tests/`, this guide) is one git repository. Each project in `projects/` is **its own repository**, linked in as a [git submodule](https://git-scm.com/book/en/v2/Git-Tools-Submodules). Each project can then be published and versioned on its own, while the folder layout stays as it is (the MCP server loads its sibling projects from `../`).
+
+| Task | Command |
+|---|---|
+| Clone everything | `git clone --recurse-submodules <parent URL>` (a clone without it has empty `projects/*` folders: `git submodule update --init`) |
+| Change a project | work and commit **inside** `projects/<name>/` as in any repository (`git ai-commit` works there) |
+| Record that change in the parent | `git add projects/<name> && git commit -m "chore: update <name>"`: the parent stores which commit of each project it uses |
+| A change across projects (e.g. codeguide + the MCP server) | commit in each project, then one parent commit that moves both pointers: that parent commit is the tested combination (`./ci.sh` first) |
+| See which commits are in use | `git submodule status` (a `+` means a project has commits the parent doesn't point at yet) |
+| Update after a pull | `git pull && git submodule update --init` |
+| Run every test before pushing | `./ci.sh`, or once: `git config core.hooksPath .githooks` to run it on every `git push` |
+
+**Publishing.** Nothing has been pushed. The submodule URLs in `.gitmodules` assume GitHub repositories named after the folders: `https://github.com/humorouswarrior/<folder>`. To publish:
+
+```fish
+# once per project (create the empty repository on GitHub first, e.g. with: gh repo create humorouswarrior/commit-writer --public)
+cd projects/commit-writer; git remote add origin https://github.com/humorouswarrior/commit-writer.git; git push -u origin main; cd ../..
+# … the same for query-builder, doc-chat, codebase-guide, mcp-server; then the parent:
+git remote add origin https://github.com/humorouswarrior/llamacpp-setup.git; git push -u origin main
+```
+
+Other names? `git config -f .gitmodules submodule.projects/<folder>.url <new URL>`, then `git submodule sync` and commit `.gitmodules`.
+
+**Commit identity.** The commits so far are by `humorouswarrior <khandelwalv971@gmail.com>`, set per repository (git had no global identity). To use another name for future commits: `git config --global user.name "Your Name"`, then `git config --unset user.name` in each repository (the parent and the five projects).
+
 ## 14. Troubleshooting
 
 ### 14.1 First step: `llm doctor`
@@ -1099,40 +1126,41 @@ llamacpp-setup/
 ├── ci.sh                  every test that needs no model, all projects (~2 min); --full adds the model and browser tests
 ├── .githooks/pre-push     runs ci.sh before a push (enable: git config core.hooksPath .githooks)
 ├── .gitignore             keeps __pycache__/, *.pyc and editor clutter out
+├── .gitmodules            the five project repositories under projects/ (git submodules)
 ├── bin/                   COMMANDS YOU RUN, each linked into ~/.local/bin
 │   ├── llm                the main command: presets, server, tests, Claude switch, updates
 │   ├── llm-doctor         health check / troubleshooter (llm doctor [--fix])
 │   └── claude-local       runs Claude Code against the local server
-├── projects/              THINGS BUILT WITH THE LOCAL LLM (from docs/PROJECT-IDEAS.md)
-│   └── commit-writer/     project 1.1: `git ai-commit`, Conventional Commits messages from staged changes
-│       ├── README.md      what it does, how it works, test results
-│       ├── HOW-TO-USE.md  step-by-step guide + cheat sheet
-│       ├── git-ai-commit  the tool (Python stdlib) → ~/.local/bin/git-ai-commit
-│       └── tests/         test_git_ai_commit.py (24 tests) · eval_commit.py (quality eval) · results/eval-results-*.json
-│   └── query-builder/     project 1.10: `qbuild`, plain English → verified regex or SQL
-│       ├── README.md      how verification works, accuracy evaluation, tests
-│       ├── HOW-TO-USE.md  step-by-step guide (regex, SQL, reading results, scripting)
-│       ├── qbuild         the tool (Python stdlib) → ~/.local/bin/qbuild
-│       ├── examples/      shop.sql (schema) + shop.db (sample data) to try SQL on
-│       └── tests/         test_qbuild.py (28 tests) · eval_qbuild.py (hidden-answer eval, standard + hard) · results/eval-results-*.json
-│   └── doc-chat/          project 2.2: `docchat` / `docchat-ui`, ask questions about PDFs (incl. scanned), docs, folders; every quote checked
-│       ├── README.md      how it works (page selection, citation check), accuracy evaluation, tests
-│       ├── HOW-TO-USE.md  step-by-step guide (questions, chat, big documents, scripting)
-│       ├── docchat        the tool (Python stdlib + pdftotext, tesseract for scans) → ~/.local/bin/docchat
-│       ├── docchat-ui     web interface server → ~/.local/bin/docchat-ui (app menu: "docchat")
-│       ├── ui/            index.html (the web page, no external libraries) · docchat.desktop · icon.svg · screenshot.png
-│       └── tests/         test_ui.py (26 web tests) · test_docchat.py (35 tests) · eval_docchat.py (standard 38 + hard 42 questions) · fixtures.py (test documents) · results/eval-results-*.json
-│   └── codebase-guide/    project 4.8: `codeguide`, explain a codebase: map, onboarding docs, Q&A with checked file:line citations
-│       ├── README.md · HOW-TO-USE.md · HOW-IT-WORKS.md   results · step-by-step guide · internals
-│       ├── codeguide      the tool (Python stdlib) → ~/.local/bin/codeguide
-│       ├── codeguide-ui   web interface server → ~/.local/bin/codeguide-ui (app menu: "codeguide")
-│       ├── ui/            index.html (the web page, no external libraries) · codeguide.desktop · icon.svg · screenshot.png
-│       └── tests/         test_ui.py (26 web tests) · test_codeguide.py (29 tests) · eval_codeguide.py (35 questions, 3 repositories, docs checks) · fixtures.py (an invented repository)
-│   └── mcp-server/        project 7.1: `llm-mcp`, all the tools above as one MCP server (Claude Code and any MCP client)
+├── projects/              THINGS BUILT WITH THE LOCAL LLM (from docs/PROJECT-IDEAS.md); each one is its own git repository
+│   ├── commit-writer/     project 1.1: `git ai-commit`, Conventional Commits messages from staged changes  [own git repository: submodule]
+│   │   ├── README.md      what it does, how it works, test results
+│   │   ├── HOW-TO-USE.md  step-by-step guide + cheat sheet
+│   │   ├── git-ai-commit  the tool (Python stdlib) → ~/.local/bin/git-ai-commit
+│   │   └── tests/         test_git_ai_commit.py (24 tests) · eval_commit.py (quality eval) · results/eval-results-*.json
+│   ├── query-builder/     project 1.10: `qbuild`, plain English → verified regex or SQL  [own git repository: submodule]
+│   │   ├── README.md      how verification works, accuracy evaluation, tests
+│   │   ├── HOW-TO-USE.md  step-by-step guide (regex, SQL, reading results, scripting)
+│   │   ├── qbuild         the tool (Python stdlib) → ~/.local/bin/qbuild
+│   │   ├── examples/      shop.sql (schema) + shop.db (sample data) to try SQL on
+│   │   └── tests/         test_qbuild.py (28 tests) · eval_qbuild.py (hidden-answer eval, standard + hard) · results/eval-results-*.json
+│   ├── doc-chat/          project 2.2: `docchat` / `docchat-ui`, ask questions about PDFs (incl. scanned), docs, folders; every quote checked  [own git repository: submodule]
+│   │   ├── README.md      how it works (page selection, citation check), accuracy evaluation, tests
+│   │   ├── HOW-TO-USE.md  step-by-step guide (questions, chat, big documents, scripting)
+│   │   ├── docchat        the tool (Python stdlib + pdftotext, tesseract for scans) → ~/.local/bin/docchat
+│   │   ├── docchat-ui     web interface server → ~/.local/bin/docchat-ui (app menu: "docchat")
+│   │   ├── ui/            index.html (the web page, no external libraries) · docchat.desktop · icon.svg · screenshot.png
+│   │   └── tests/         test_ui.py (26 web tests) · test_docchat.py (35 tests) · eval_docchat.py (standard 38 + hard 42 questions) · fixtures.py (test documents) · results/eval-results-*.json
+│   ├── codebase-guide/    project 4.8: `codeguide`, explain a codebase: map, onboarding docs, Q&A with checked file:line citations  [own git repository: submodule]
+│   │   ├── README.md · HOW-TO-USE.md · HOW-IT-WORKS.md   results · step-by-step guide · internals
+│   │   ├── codeguide      the tool (Python stdlib) → ~/.local/bin/codeguide
+│   │   ├── codeguide-ui   web interface server → ~/.local/bin/codeguide-ui (app menu: "codeguide")
+│   │   ├── ui/            index.html (the web page, no external libraries) · codeguide.desktop · icon.svg · screenshot.png
+│   │   └── tests/         test_ui.py (26 web tests) · test_codeguide.py (34 tests) · eval_codeguide.py (35 questions, 3 repositories, docs checks) · fixtures.py (an invented repository) · results/eval-results-*.json
+│   └── mcp-server/        project 7.1: `llm-mcp`, all the tools above as one MCP server (Claude Code and any MCP client)  [own git repository: submodule]
 │       ├── README.md · HOW-TO-USE.md · HOW-IT-WORKS.md   results · step-by-step guide · internals
 │       ├── llm-mcp        the server (Python stdlib; stdio + Streamable HTTP) → ~/.local/bin/llm-mcp
 │       ├── DEPLOY.md · deploy/   deploying: systemd user service (install.sh), Docker (Dockerfile, compose.yaml), preflight.sh
-│       └── tests/         test_mcp.py (56 tests) · test_install.py (6) · bench_mcp.py (scale / speed) · sdk_client.py (official SDK interop)
+│       └── tests/         test_mcp.py (72 tests) · test_install.py (6) · bench_mcp.py (scale / speed) · sdk_client.py (official SDK interop) · results/bench-results.json
 ├── tests/                 CHECKS (run through llm, never on PATH directly)
 │   ├── llm-test.py        automated model test: coding, tool calling, vision (llm test)
 │   ├── test_llm_service.py  tests of `llm service` and the MCP deploy preflight (sandboxed)
