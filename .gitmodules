@@ -1,0 +1,15 @@
+[submodule "projects/commit-writer"]
+	path = projects/commit-writer
+	url = https://github.com/humorouswarrior/commit-writer.git
+[submodule "projects/query-builder"]
+	path = projects/query-builder
+	url = https://github.com/humorouswarrior/query-builder.git
+[submodule "projects/doc-chat"]
+	path = projects/doc-chat
+	url = https://github.com/humorouswarrior/doc-chat.git
+[submodule "projects/codebase-guide"]
+	path = projects/codebase-guide
+	url = https://github.com/humorouswarrior/codebase-guide.git
+[submodule "projects/mcp-server"]
+	path = projects/mcp-server
+	url = https://github.com/humorouswarrior/mcp-server.git

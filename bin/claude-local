@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# claude-local — run Claude Code against the local llama-server (start it first with `llm serve`).
+# All arguments are passed through to `claude`. Plain `claude` still uses Anthropic's models.
+# The /model picker lists the local presets (coder / fast / chat); the session starts on the model
+# that is currently loaded, so it doesn't trigger a swap.
+set -euo pipefail
+
+URL="http://${LLM_HOST:-127.0.0.1}:${LLM_PORT:-8080}"
+
+# Router mode lists every preset with a status; single-model mode lists just the loaded alias.
+if ! model="$(curl -fsS "$URL/models" 2>/dev/null | python3 -c '
+import sys, json
+data = json.load(sys.stdin)["data"]
+loaded = [m["id"] for m in data if m.get("status", {}).get("value", "loaded") == "loaded"]
+print(loaded[0] if loaded else "coder")')"; then
+  echo "claude-local: no llama-server at $URL — start it with: llm start   (or check: llm doctor)" >&2
+  exit 1
+fi
+
+eval "$(llm claude-env "$model" | python3 -c '
+import sys, json, shlex
+for k, v in json.load(sys.stdin).items():
+    print(f"export {k}={shlex.quote(v)}")')"
+
+# real server context, so auto-compaction kicks in before it overflows
+ctx="$(curl -fsS "$URL/props?model=$model" | python3 -c 'import sys,json;print(json.load(sys.stdin)["default_generation_settings"]["n_ctx"])' 2>/dev/null)" \
+  && export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$ctx"
+
+exec claude "$@"

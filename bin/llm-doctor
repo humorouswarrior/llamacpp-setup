@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# llm-doctor — health check for the local LLM setup. Read-only unless --fix is given.
+#
+#   llm doctor                 run every check, print PASS / WARN / FAIL with a fix hint
+#   llm doctor --fix           also restart the server if it is down, hung or unhealthy
+#   llm doctor --quick         skip the inference test (no model load, ~2 s)
+#   llm doctor --project DIR   also check that DIR is switched to local models (llm claude on)
+#
+# Exit code: 0 = all good, 1 = warnings only, 2 = at least one failure.
+set -uo pipefail
+
+HOST="${LLM_HOST:-127.0.0.1}"; PORT="${LLM_PORT:-8080}"; URL="http://$HOST:$PORT"
+LLAMA_DIR="${LLAMA_DIR:-$HOME/llama.cpp}"; MODELS_DIR="${MODELS_DIR:-$HOME/models}"
+BIN="$LLAMA_DIR/build/bin"; LOG="$HOME/.cache/llm/serve.log"
+COPILOT_CFG="$HOME/.config/Code - OSS/User/chatLanguageModels.json"
+FIX=0; QUICK=0; PROJECT=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --fix) FIX=1 ;; --quick) QUICK=1 ;;
+    --project) PROJECT="${2:-}"; shift ;;
+    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+if [[ -t 1 ]]; then G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; B=$'\e[1m'; N=$'\e[0m'; else G= Y= R= B= N=; fi
+WARNS=0; FAILS=0; SERVER_BROKEN=0
+pass() { echo "  ${G}PASS${N}  $1"; }
+warn() { echo "  ${Y}WARN${N}  $1"; [[ -n "${2:-}" ]] && echo "        → $2"; WARNS=$((WARNS + 1)); }
+fail() { echo "  ${R}FAIL${N}  $1"; [[ -n "${2:-}" ]] && echo "        → $2"; FAILS=$((FAILS + 1)); }
+section() { echo; echo "${B}$1${N}"; }
+json() { python3 -c "import sys,json; d=json.load(sys.stdin); print(eval(sys.argv[1]))" "$1" 2>/dev/null; }
+
+# ── 1. Installation ──────────────────────────────────────────────────────────
+section "1. Installation"
+if [[ -x "$BIN/llama-server" ]]; then
+  pass "llama-server: $("$BIN/llama-server" --version 2>&1 | grep -m1 version)"
+else
+  fail "llama-server missing at $BIN" "rebuild: README section 11 (cmake -B build … && cmake --build build -j12)"
+fi
+for c in llm claude-local claude; do
+  command -v "$c" >/dev/null && pass "$c on PATH" || fail "$c not on PATH" "check the links in ~/.local/bin (README 15.1)"
+done
+
+# ── 2. GPU ───────────────────────────────────────────────────────────────────
+section "2. GPU (Vulkan)"
+dev="$("$BIN/llama-server" --list-devices 2>&1 | grep -m1 'Vulkan0' | sed 's/^ *//')"
+if [[ -n "$dev" ]]; then pass "${dev## }"; else fail "no Vulkan GPU visible to llama.cpp" "check: vulkaninfo --summary (Mesa/RADV driver)"; fi
+kerr="$(journalctl -k --since '-60 min' --no-pager 2>/dev/null | grep -cE 'Not enough memory for command submission|ring .* timeout|GPU reset|amdgpu.*(hang|reset)')"
+if [[ "${kerr:-0}" -gt 0 ]]; then
+  warn "$kerr amdgpu error lines in the kernel log in the last hour" \
+       "usually RAM exhaustion (README 14: ErrorDeviceLost). See: journalctl -k --since '-60 min' | grep amdgpu"
+else
+  pass "no amdgpu errors in the kernel log (last hour)"
+fi
+
+# ── 3. Models ────────────────────────────────────────────────────────────────
+section "3. Model files"
+for spec in "coder/Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf" "coder/mmproj-F16.gguf" \
+            "fast/gpt-oss-20b-MXFP4.gguf" "chat/gemma-4-12b-it-Q4_K_M.gguf" "chat/mmproj-F16.gguf"; do
+  f="$MODELS_DIR/$spec"
+  if [[ -s "$f" ]]; then pass "$spec ($(du -h "$f" | cut -f1))"
+  else fail "$spec missing or empty" "llm get ${spec%%/*}"; fi
+done
+
+# ── 4. Memory ────────────────────────────────────────────────────────────────
+section "4. Memory"
+read -r avail swap_used < <(awk '/MemAvailable/{a=$2} /SwapTotal/{t=$2} /SwapFree/{f=$2} END{print int(a/1024), int((t-f)/1024)}' /proc/meminfo)
+vram=$(( $(cat /sys/class/drm/card*/device/mem_info_vram_used 2>/dev/null | head -1) / 1048576 ))
+if   (( avail < 1000 )); then fail "RAM available: ${avail} MiB" "close apps, or unload: curl -X POST $URL/models/unload -d '{\"model\":\"coder\"}'"
+elif (( avail < 2000 )); then warn "RAM available: ${avail} MiB (coder holds ~6.5 GB)" "close heavy apps if things get slow"
+else pass "RAM available: ${avail} MiB"; fi
+(( swap_used > 8000 )) && warn "swap in use: ${swap_used} MiB" "heavy swapping slows generation; free RAM" || pass "swap in use: ${swap_used} MiB"
+pass "VRAM in use: ${vram} MiB of 12272 (desktop alone ≈ 1800)"
+
+# ── 5. Server ────────────────────────────────────────────────────────────────
+section "5. Server ($URL)"
+procs="$(pgrep -x llama-server | wc -l)"
+if (( procs == 0 )); then
+  fail "llama-server is not running" "llm start   (or: llm doctor --fix)"; SERVER_BROKEN=1
+else
+  pass "$procs llama-server process(es) (router + loaded model)"
+  owner="$(ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -o 'users:(("[^"]*' | cut -d'"' -f2 | head -1)"
+  if [[ -n "$owner" && "$owner" != "llama-server" ]]; then
+    fail "port $PORT is held by '$owner', not llama-server" "stop that program or use LLM_PORT=8081"; SERVER_BROKEN=1
+  fi
+  if curl -fsS -m 5 "$URL/health" >/dev/null 2>&1; then pass "/health answers"
+  else fail "server process exists but /health does not answer" "llm restart"; SERVER_BROKEN=1; fi
+  models="$(curl -fsS -m 5 "$URL/models" 2>/dev/null)"
+  if [[ -n "$models" ]]; then
+    summary="$(echo "$models" | json '", ".join(m["id"] + "=" + m.get("status", {}).get("value", "loaded") for m in d["data"])')"
+    pass "models: $summary"
+    LOADED="$(echo "$models" | json '([m["id"] for m in d["data"] if m.get("status",{}).get("value","loaded")=="loaded"] or [""])[0]')"
+    [[ -z "$LOADED" ]] && warn "no model loaded right now" "normal after an unload; the first request will load one (5–12 s)"
+  else
+    fail "/models does not answer" "llm restart"; SERVER_BROKEN=1
+  fi
+  if curl -fsS -m 5 --compressed "$URL/" -o /dev/null 2>&1; then pass "web UI serves at $URL"
+  else warn "web UI did not answer" "open $URL in a browser; restart if blank"; fi
+fi
+if [[ -f "$LOG" ]]; then
+  errs="$(tail -400 "$LOG" | grep -E ' E |error|ErrorDeviceLost|failed to load|out of memory' | grep -vE 'draft acceptance|http client error: Failed to read connection' | tail -3)"
+  if [[ -n "$errs" ]]; then warn "recent errors in $LOG:" "inspect: tail -100 $LOG"; echo "$errs" | sed 's/^/          /' | cut -c1-160
+  else pass "no recent errors in $LOG"; fi
+fi
+
+# ── 6. Inference ─────────────────────────────────────────────────────────────
+section "6. Inference"
+if (( QUICK )); then echo "  skipped (--quick)"
+elif (( SERVER_BROKEN )); then echo "  skipped (server not healthy)"
+else
+  m="${LOADED:-coder}"
+  t0=$(date +%s.%N)
+  out="$(curl -fsS -m 180 "$URL/v1/chat/completions" -H 'Content-Type: application/json' \
+        -d "{\"model\":\"$m\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"Reply with: ok\"}],\"chat_template_kwargs\":{\"enable_thinking\":false}}" 2>&1)"
+  secs="$(python3 -c "import time; print(round(time.time() - $t0, 1))")"
+  if text="$(echo "$out" | json 'd["choices"][0]["message"]["content"].strip()[:40]')" && [[ -n "$text" ]]; then
+    tps="$(echo "$out" | json 'round(d["timings"]["predicted_per_second"],1)')"
+    pass "$m answered \"$text\" in ${secs}s (${tps} tok/s)"
+  else
+    fail "$m did not answer: $(echo "$out" | head -c 160)" "llm restart; then: llm test"; SERVER_BROKEN=1
+  fi
+fi
+
+# ── 7. Clients ───────────────────────────────────────────────────────────────
+section "7. Clients"
+if [[ -f "$COPILOT_CFG" ]] && python3 -c "
+import json,sys
+g=[x for x in json.load(open(sys.argv[1])) if x.get('vendor')=='customendpoint']
+ids={m['id'] for x in g for m in x.get('models',[])}
+sys.exit(0 if {'coder','fast','chat'}<=ids else 1)" "$COPILOT_CFG" 2>/dev/null; then
+  pass "Copilot Chat: Custom Endpoint lists coder / fast / chat"
+else
+  warn "Copilot Chat: local models not configured" "README section 6 → 'Setting it up again from scratch'"
+fi
+if [[ -n "$PROJECT" ]]; then
+  s="$PROJECT/.claude/settings.local.json"
+  if [[ -f "$s" ]] && grep -q "127.0.0.1:$PORT" "$s"; then pass "Claude Code: $PROJECT is switched to local models"
+  else warn "Claude Code: $PROJECT is not switched to local models" "llm claude on $PROJECT"; fi
+else
+  echo "  (add --project DIR to check a project's Claude Code switch)"
+fi
+
+# ── Fix ──────────────────────────────────────────────────────────────────────
+if (( SERVER_BROKEN )); then
+  section "Fix"
+  if (( FIX )); then
+    echo "  restarting the server…"
+    llm restart && { echo "  ${G}restarted${N} — rerun: llm doctor"; SERVER_BROKEN=0; FAILS=$((FAILS > 0 ? FAILS - 1 : 0)); }
+  else
+    echo "  server problem found → run: ${B}llm doctor --fix${N}  (or: llm restart)"
+  fi
+fi
+
+echo
+if (( FAILS )); then echo "${R}${B}$FAILS failure(s), $WARNS warning(s)${N}"; exit 2
+elif (( WARNS )); then echo "${Y}${B}all critical checks passed, $WARNS warning(s)${N}"; exit 1
+else echo "${G}${B}all checks passed${N}"; exit 0; fi

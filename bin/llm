@@ -1,0 +1,325 @@
+#!/usr/bin/env bash
+# llm — manage local llama.cpp models on this machine (RX 7700 XT, Vulkan).
+#
+#   llm list                 show presets and whether each is downloaded
+#   llm get <preset>         download a preset's GGUF files into ~/models
+#   llm serve [preset] [...] start llama-server on 127.0.0.1:8080; extra args go to llama-server
+#                            no preset (or "all"): every model, swapped in on demand per request
+#   llm start [preset]       start the server in the background (log: ~/.cache/llm/serve.log)
+#   llm stop | restart       stop / restart the background server
+#   llm service install [--at-login] | uninstall | status
+#                            make the server a persistent systemd user service: restarted if it crashes, and
+#                            (with --at-login) started at login. `llm start` / `llm stop` then use that service
+#   llm status               is it running, which model is loaded, VRAM/RAM, URLs
+#   llm doctor [--fix]       full health check (GPU, models, server, memory, clients); --fix restarts if broken
+#   llm test [image.png]     smoke-test the running server: speed, coding, tool calling, vision
+#   llm bench <label> <gguf> [flags]  benchmark a server config on port 8090 (unload the router's model first)
+#   llm claude on|off [dir]  point Claude Code (CLI + VS Code panel) in a project at the local server
+#   llm update               git pull + rebuild llama.cpp
+set -euo pipefail
+
+REPO="$(dirname "$(dirname "$(readlink -f "$0")")")"  # this repo (bin/ is one level down)
+LLAMA_DIR="${LLAMA_DIR:-$HOME/llama.cpp}"
+MODELS_DIR="${MODELS_DIR:-$HOME/models}"
+BIN="$LLAMA_DIR/build/bin"
+HOST="${LLM_HOST:-127.0.0.1}"
+PORT="${LLM_PORT:-8080}"
+# RAM for saved prompt states (llama-server default 8192 MiB). 16 GB machine + coder holding ~6.5 GB:
+# the default let many distinct prompts trigger the kernel OOM killer, so cap it.
+CACHE_RAM="${LLM_CACHE_RAM:-1024}"
+
+# preset -> "hf_repo|model_file|mmproj_file(or -)|llama-server args"
+declare -A PRESETS=(
+  # Best agentic coder that fits: 35B MoE, 3B active. Experts spill to RAM automatically (--fit).
+  # MTP build: --spec-type draft-mtp drafts ~3 tokens/step (≈85% accepted → 42→50 tok/s);
+  # --load-mode none preloads the CPU-side experts instead of mmap (prefill 537→~930 tok/s).
+  [coder]="unsloth/Qwen3.6-35B-A3B-MTP-GGUF|Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf|mmproj-F16.gguf|-c 65536 -ctk q8_0 -ctv q8_0 --temp 0.6 --top-p 0.95 --top-k 20 --min-p 0 --presence-penalty 0 --image-min-tokens 1024 --load-mode none --spec-type draft-mtp"
+  # Fast all-rounder, strong tool calling. MoE: experts of the last ~9 layers spill to RAM (--fit).
+  [fast]="ggml-org/gpt-oss-20b-GGUF|gpt-oss-20b-MXFP4.gguf|-|-c 65536 --temp 1.0 --top-p 1.0 --top-k 0 --chat-template-kwargs {\"reasoning_effort\":\"medium\"}"
+  # General chat / writing / image understanding, fully on GPU, fastest.
+  [chat]="unsloth/gemma-4-12b-it-GGUF|gemma-4-12b-it-Q4_K_M.gguf|mmproj-F16.gguf|-c 65536 -ctk q8_0 -ctv q8_0 --temp 1.0 --top-p 0.95 --top-k 64"
+)
+DEFAULT_PRESET=coder
+
+die() { echo "llm: $*" >&2; exit 1; }
+
+field() { # field <preset> <index>
+  local spec="${PRESETS[$1]:-}"
+  [[ -n "$spec" ]] || die "unknown preset '$1' (try: ${!PRESETS[*]})"
+  cut -d'|' -f"$2" <<<"$spec"
+}
+
+model_path() { echo "$MODELS_DIR/$1/$(field "$1" 2)"; }
+
+cmd_list() {
+  for p in "${!PRESETS[@]}"; do
+    local f; f="$(model_path "$p")"
+    if [[ -f "$f" ]]; then s="$(du -h "$f" | cut -f1)"; else s="not downloaded"; fi
+    printf "  %-6s %-42s %s\n" "$p" "$(field "$p" 2)" "$s"
+  done
+}
+
+cmd_get() {
+  local p="${1:-$DEFAULT_PRESET}" repo file mmproj dir
+  repo="$(field "$p" 1)"; file="$(field "$p" 2)"; mmproj="$(field "$p" 3)"
+  dir="$MODELS_DIR/$p"; mkdir -p "$dir"
+  for f in "$file" "$mmproj"; do
+    [[ "$f" == "-" ]] && continue
+    echo "-> $repo/$f"
+    curl -fL -C - --retry 5 -o "$dir/$f" "https://huggingface.co/$repo/resolve/main/$f"
+  done
+}
+
+# Router mode: one server lists every downloaded preset and loads whichever model a request names,
+# unloading the previous one (only one fits in 12 GB).
+cmd_serve_all() {
+  local ini="$HOME/.cache/llm/presets.ini" p args mmproj i
+  mkdir -p "$(dirname "$ini")"
+  {
+    echo "version = 1"
+    for p in "${!PRESETS[@]}"; do
+      [[ -f "$(model_path "$p")" ]] || continue
+      printf '\n[%s]\nmodel = %s\n' "$p" "$(model_path "$p")"
+      [[ "$p" == "$DEFAULT_PRESET" ]] && echo "load-on-startup = true"
+      mmproj="$(field "$p" 3)"
+      [[ "$mmproj" != "-" ]] && echo "mmproj = $MODELS_DIR/$p/$mmproj"
+      read -ra args <<<"$(field "$p" 4)"
+      for ((i = 0; i < ${#args[@]}; i += 2)); do echo "${args[i]#-*-} = ${args[i+1]}" | sed 's/^-//'; done
+    done
+  } >"$ini"
+  echo "Serving all presets on http://$HOST:$PORT — the model is chosen per request (swaps take ~5-15 s)"
+  exec "$BIN/llama-server" --models-preset "$ini" --models-max 1 --host "$HOST" --port "$PORT" \
+    --jinja -fa on -np 1 --cache-ram "$CACHE_RAM" "$@"
+}
+
+cmd_serve() {
+  local p="${1:-all}"; shift || true
+  [[ "$p" == all ]] && { cmd_serve_all "$@"; return; }
+  local model mmproj args
+  model="$(model_path "$p")"
+  [[ -f "$model" ]] || die "$p not downloaded — run: llm get $p"
+  mmproj="$(field "$p" 3)"
+  read -ra args <<<"$(field "$p" 4)"
+  [[ "$mmproj" != "-" ]] && args+=(--mmproj "$MODELS_DIR/$p/$mmproj")
+  echo "Serving '$p' on http://$HOST:$PORT  (web UI + OpenAI /v1 + Anthropic /v1/messages)"
+  exec "$BIN/llama-server" -m "$model" --alias "$p" --host "$HOST" --port "$PORT" \
+    --jinja -fa on -np 1 --cache-ram "$CACHE_RAM" "${args[@]}" "$@"
+}
+
+# Claude Code env (as JSON) that points every model slot at the local server and labels the
+# /model picker: Opus row = coder, Sonnet row = fast, custom row = chat. Background (Haiku) work and
+# subagents stay on coder so they don't force a model swap in the usual case.
+claude_env() { # claude_env [session-model]
+  python3 - "http://$HOST:$PORT" "${1:-$DEFAULT_PRESET}" <<'EOF'
+import json, sys
+url, model = sys.argv[1:]
+print(json.dumps({
+    "ANTHROPIC_BASE_URL": url, "ANTHROPIC_AUTH_TOKEN": "local", "ANTHROPIC_MODEL": model,
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "coder",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME": "Qwen3.6 35B (local · coder)",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION": "Best local coder · vision · ~50 tok/s (MTP)",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "fast",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME": "gpt-oss-20b (local · fast)",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL_DESCRIPTION": "Quickest replies · text only · ~44 tok/s",
+    "ANTHROPIC_CUSTOM_MODEL_OPTION": "chat",
+    "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME": "Gemma 4 12B (local · chat)",
+    "ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION": "Chat, writing, images · ~40 tok/s",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "coder",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME": "Qwen3.6 35B (local · background tasks)",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "coder",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "65536", "API_TIMEOUT_MS": "3000000",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+}))
+EOF
+}
+
+# Writes/removes that env block in <dir>/.claude/settings.local.json, keeping any other settings in it.
+cmd_claude() {
+  local mode="${1:-}" dir="${2:-$PWD}"
+  [[ "$mode" == on || "$mode" == off ]] || die "usage: llm claude on|off [project-dir]"
+  mkdir -p "$dir/.claude"
+  python3 - "$mode" "$dir/.claude/settings.local.json" "$(claude_env)" <<'EOF'
+import json, os, sys
+mode, path, local = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+cfg = json.load(open(path)) if os.path.exists(path) else {}
+env = cfg.setdefault("env", {})
+if mode == "on":
+    env.update(local)
+else:
+    for k in local:
+        env.pop(k, None)
+    if not env:
+        del cfg["env"]
+json.dump(cfg, open(path, "w"), indent=2)
+print(f"{path}: local models {'ON' if mode == 'on' else 'OFF'} (start a new Claude conversation for it to take effect)")
+EOF
+}
+
+LOG="$HOME/.cache/llm/serve.log"
+UNIT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/llm-server.service"
+
+running() { pgrep -x llama-server >/dev/null; }
+UNIT=llm-server
+
+# Background server in its own systemd user unit (own memory cgroup), so an out-of-memory kill can only hit
+# the server, never VS Code or the terminal that started it. Survives closing the terminal, not a logout.
+cmd_start() {
+  running && { echo "already running — use: llm restart"; cmd_status; return; }
+  mkdir -p "$(dirname "$LOG")"
+  local alive
+  if [[ -f "$UNIT_FILE" && $# -eq 0 ]]; then  # the persistent service (llm service install)
+    systemctl --user reset-failed "$UNIT" 2>/dev/null || true
+    systemctl --user start "$UNIT"
+    alive() { systemctl --user is-active --quiet "$UNIT"; }
+  elif command -v systemd-run >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+    local unit="$UNIT"
+    if [[ -f "$UNIT_FILE" ]]; then  # the name llm-server belongs to the installed service
+      unit="$UNIT-oneoff"
+      echo "(a preset was given: starting a one-off server instead of the installed service)"
+    fi
+    systemctl --user reset-failed "$unit" 2>/dev/null || true
+    systemd-run --user --quiet --collect --unit="$unit" -p MemoryMax="${LLM_MEMORY_MAX:-11G}" \
+      -p StandardOutput="truncate:$LOG" -p StandardError="append:$LOG" \
+      --setenv=PATH="$PATH" --setenv=LLM_HOST="$HOST" --setenv=LLM_PORT="$PORT" \
+      --setenv=LLM_CACHE_RAM="${LLM_CACHE_RAM:-1024}" "$0" serve "$@"
+    alive() { systemctl --user is-active --quiet "$unit"; }
+  else  # fallback without systemd
+    setsid nohup "$0" serve "$@" >"$LOG" 2>&1 </dev/null &
+    local pid=$!  # this script, then (via exec) llama-server itself: same PID throughout
+    alive() { kill -0 "$pid" 2>/dev/null; }
+  fi
+  echo -n "starting (log: $LOG) "
+  for _ in $(seq 1 180); do
+    if curl -fsS "http://$HOST:$PORT/models" 2>/dev/null | grep -q '"loaded"' \
+       || { [[ $# -gt 0 ]] && curl -fsS "http://$HOST:$PORT/health" >/dev/null 2>&1; }; then
+      echo " ready"; cmd_status; return
+    fi
+    alive || { echo; tail -20 "$LOG"; die "server exited during start — see $LOG or run: llm doctor"; }
+    echo -n "."; sleep 1
+  done
+  echo; die "not ready after 180 s — run: llm doctor"
+}
+
+cmd_stop() {
+  running || { echo "not running"; systemctl --user reset-failed "$UNIT" 2>/dev/null; return 0; }
+  systemctl --user stop "$UNIT" "$UNIT-oneoff" 2>/dev/null || true  # the whole unit (router + model child)
+  pkill -x llama-server 2>/dev/null || true          # servers started some other way (e.g. llm serve)
+  for _ in $(seq 1 20); do running || { echo "stopped"; return; }; sleep 0.5; done
+  pkill -9 -x llama-server; echo "stopped (forced)"
+}
+
+cmd_status() {
+  if ! running; then echo "server: NOT running  (start it: llm start)"; return 1; fi
+  python3 - "http://$HOST:$PORT" <<'EOF'
+import glob, json, sys, urllib.request
+url = sys.argv[1]
+try:
+    data = json.load(urllib.request.urlopen(url + "/models", timeout=5))["data"]
+except Exception as e:
+    print(f"server: process running but not answering on {url} ({e}) — run: llm doctor"); sys.exit(1)
+router = any("status" in m for m in data)
+print(f"server:  running, {'router mode (all models)' if router else 'single-model mode'}")
+for m in data:
+    print(f"  {m['id']:6s} {m.get('status', {}).get('value', 'loaded')}")
+vram = int(open(glob.glob("/sys/class/drm/card*/device/mem_info_vram_used")[0]).read()) >> 20
+mem = {l.split(":")[0]: int(l.split()[1]) >> 10 for l in open("/proc/meminfo")}
+print(f"VRAM:    {vram} MiB used of 12272 · RAM: {mem['MemAvailable']} MiB available · "
+      f"swap used: {(mem['SwapTotal'] - mem['SwapFree'])} MiB")
+print(f"web UI:  {url}   ·   OpenAI API: {url}/v1   ·   Anthropic API: {url}/v1/messages")
+EOF
+}
+
+# A persistent unit (survives logout with lingering, restarts after a crash), instead of the one-off unit of
+# `llm start`. Same command line, memory cap and log file as `llm start`.
+cmd_service() {
+  local what="${1:-status}"; shift || true
+  case "$what" in
+    install)
+      local at_login=0
+      [[ "${1:-}" == "--at-login" ]] && at_login=1
+      command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1 \
+        || die "no systemd user session here: use llm start"
+      [[ "$REPO$PATH$LOG" == *'"'* ]] && die "a path contains a double quote; the unit file can't express it"
+      mkdir -p "$(dirname "$UNIT_FILE")" "$(dirname "$LOG")"
+      local was_running=0
+      if running && ! systemctl --user cat "$UNIT" 2>/dev/null | grep -q "^# installed by llm service"; then
+        was_running=1
+        echo "stopping the running one-off server, to start it as the service"
+        cmd_stop >/dev/null
+      fi
+      cat >"$UNIT_FILE" <<UNIT
+# installed by llm service (remove with: llm service uninstall)
+[Unit]
+Description=llama-server for the local models (router mode: coder / fast / chat), managed by llm
+Documentation=file://$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]).replace("%", "%%"))' "$REPO")/README.md
+# a model that crashes on load again and again stops after 3 tries in 5 minutes
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+Environment="PATH=$PATH" "LLM_HOST=$HOST" "LLM_PORT=$PORT" "LLM_CACHE_RAM=$CACHE_RAM"
+# quoted: the path may contain spaces (systemd splits ExecStart on whitespace)
+ExecStart="$REPO/bin/llm" serve
+Restart=on-failure
+RestartSec=10
+MemoryMax=${LLM_MEMORY_MAX:-11G}
+TimeoutStopSec=30
+StandardOutput=append:$LOG
+StandardError=append:$LOG
+SyslogIdentifier=llm-server
+
+[Install]
+WantedBy=default.target
+UNIT
+      systemctl --user daemon-reload
+      if [[ $at_login == 1 ]]; then
+        systemctl --user enable "$UNIT" >/dev/null 2>&1
+        echo "installed $UNIT_FILE; it starts at login (keeps ~6.5 GB RAM + the GPU busy with coder loaded)"
+      else
+        echo "installed $UNIT_FILE; start it with: llm start   (add --at-login to start it at login)"
+      fi
+      [[ $was_running == 1 || $at_login == 1 ]] && cmd_start
+      return 0 ;;
+    uninstall)
+      [[ -f "$UNIT_FILE" ]] || { echo "no service installed"; return 0; }
+      systemctl --user disable "$UNIT" >/dev/null 2>&1 || true
+      local active=0
+      systemctl --user is-active --quiet "$UNIT" && active=1
+      [[ $active == 1 ]] && systemctl --user stop "$UNIT"
+      rm -f "$UNIT_FILE"
+      systemctl --user daemon-reload
+      echo "removed the service$([[ $active == 1 ]] && echo " (it was running: start a one-off server with llm start)")"
+      return 0 ;;
+    status)
+      if [[ ! -f "$UNIT_FILE" ]]; then echo "service: not installed (llm start runs a one-off server; llm service install)"; return 0; fi
+      echo "service: installed ($UNIT_FILE)"
+      echo "  at login: $(systemctl --user is-enabled "$UNIT" 2>/dev/null || echo disabled)"
+      echo "  now:      $(systemctl --user is-active "$UNIT" 2>/dev/null || true)"
+      return 0 ;;
+    *) die "usage: llm service install [--at-login] | uninstall | status" ;;
+  esac
+}
+
+cmd_update() {
+  git -C "$LLAMA_DIR" pull --ff-only
+  cmake --build "$LLAMA_DIR/build" --config Release -j"$(nproc)"
+}
+
+case "${1:-}" in
+  list)   cmd_list ;;
+  get)    shift; cmd_get "$@" ;;
+  serve)  shift; cmd_serve "$@" ;;
+  start)  shift; cmd_start "$@" ;;
+  stop)   cmd_stop ;;
+  restart) shift; cmd_stop; cmd_start "$@" ;;
+  status) cmd_status ;;
+  service) shift; cmd_service "$@" ;;
+  doctor) shift; exec "$REPO/bin/llm-doctor" "$@" ;;
+  test)   shift; exec python3 "$REPO/tests/llm-test.py" "$@" ;;
+  bench)  shift; exec python3 "$REPO/tests/llm-bench.py" "$@" ;;
+  claude) shift; cmd_claude "$@" ;;
+  claude-env) shift; claude_env "$@" ;;  # internal: used by claude-local
+  update) cmd_update ;;
+  *)      sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac
