@@ -1,4 +1,12 @@
+<p align="center"><img src="assets/banner.svg" alt="llamacpp-setup: A 35B model on a 12 GB GPU, and the tools built on it" width="100%"></p>
+
 # Local LLM Setup
+
+> **TL;DR**
+>
+> - **What:** my local LLM setup: llama.cpp on an RX 7700 XT (Vulkan) serving a 35B mixture-of-experts model at about 50 tokens/s to coding assistants and OpenAI- or Anthropic-compatible apps, with a launcher (`llm`), health checks and benchmarks.
+> - **Home of five tools:** [llm-mcp](https://github.com/humorouswarrior/llm-mcp), [doc-chat](https://github.com/humorouswarrior/doc-chat), [codebase-guide](https://github.com/humorouswarrior/codebase-guide), [query-builder](https://github.com/humorouswarrior/query-builder) and [commit-writer](https://github.com/humorouswarrior/commit-writer), as submodules.
+> - **Try it:** `git clone --recurse-submodules https://github.com/humorouswarrior/llamacpp-setup` · `llm start` · `llm doctor`.
 
 **Private, offline AI on your own GPU.** llama.cpp runs open-weight models on an RX 7700 XT and serves them to Claude Code, Copilot Chat, a browser chat UI, and any OpenAI- or Anthropic-compatible app.
 
