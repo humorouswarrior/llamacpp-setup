@@ -1,0 +1,33 @@
+# HTTPS for the three demos (SITE_BASE is replaced by deploy.sh, e.g. 203-0-113-7.sslip.io). Caddy appends the
+# visitor's address to X-Forwarded-For: the hop the demos' rate limits trust.
+(llm_demo_headers) {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
+
+docchat.SITE_BASE {
+	import llm_demo_headers
+	request_body {
+		max_size 6MB
+	}
+	reverse_proxy llm-docchat:8765
+}
+
+codeguide.SITE_BASE {
+	import llm_demo_headers
+	request_body {
+		max_size 64KB
+	}
+	reverse_proxy llm-codeguide:8766
+}
+
+tools.SITE_BASE {
+	import llm_demo_headers
+	request_body {
+		max_size 512KB
+	}
+	reverse_proxy llm-mcp:8767
+}

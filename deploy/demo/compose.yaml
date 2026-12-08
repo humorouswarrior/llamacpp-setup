@@ -1,0 +1,83 @@
+# The hosted demos, next to the Cred demo on the same VM: they join its network, and its Caddy serves them over
+# HTTPS from the site file deploy.sh writes to /srv/caddy-sites. All three answer with the cloud model (a free API
+# tier); its key is a file readable only by the containers' user. deploy.sh writes .env (SITE_BASE, the models).
+name: llm-demo
+
+x-hardening: &hardening
+  image: llm-tools-demo:deploy
+  restart: unless-stopped
+  user: "10001:10001"
+  read_only: true
+  tmpfs: ["/tmp:size=64m,uid=10001"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 128
+  secrets: [cloud_key]
+
+x-cloud: &cloud
+  LLM_BACKEND: cloud
+  LLM_CLOUD_KEY_FILE: /run/secrets/cloud_key
+
+services:
+  docchat:
+    <<: *hardening
+    command: ["python3", "/opt/llm-tools/doc-chat/docchat-ui", "--host", "0.0.0.0", "--port", "8765", "--no-browser"]
+    environment:
+      <<: *cloud
+      LLM_CLOUD_MODEL: ${DOCCHAT_MODEL:-openai/gpt-oss-120b}
+      DOCCHAT_UI_DEMO: "1"
+      DOCCHAT_UI_GLOBAL_PER_DAY: "150"     # the free tier allows 200k tokens a day per model
+      DOCCHAT_UI_HOSTS: docchat.${SITE_BASE:?set SITE_BASE}
+      DOCCHAT_UI_SAMPLES: /opt/llm-tools/doc-chat/samples
+      DOCCHAT_UI_DATA: /data/chats
+      DOCCHAT_CACHE: /data/cache
+    volumes: ["docchat:/data"]
+    mem_limit: 400m
+    networks: {cred: {aliases: [llm-docchat]}}
+
+  codeguide:
+    <<: *hardening
+    command: ["python3", "/opt/llm-tools/codebase-guide/codeguide-ui", "--host", "0.0.0.0", "--port", "8766", "--no-browser"]
+    environment:
+      <<: *cloud
+      LLM_CLOUD_MODEL: ${CODEGUIDE_MODEL:-openai/gpt-oss-20b}
+      CODEGUIDE_UI_DEMO: "1"
+      CODEGUIDE_UI_GLOBAL_PER_DAY: "150"
+      CODEGUIDE_UI_HOSTS: codeguide.${SITE_BASE:?set SITE_BASE}
+      CODEGUIDE_UI_REPOS: /srv/repos/query-builder,/srv/repos/commit-writer,/srv/repos/doc-chat
+      CODEGUIDE_UI_DATA: /data/ui
+      CODEGUIDE_CACHE: /data/cache
+    volumes: ["codeguide:/data"]
+    mem_limit: 300m
+    networks: {cred: {aliases: [llm-codeguide]}}
+
+  mcp:
+    <<: *hardening
+    command: ["python3", "/opt/llm-tools/mcp-server/llm-mcp", "--http", "8767", "--host", "0.0.0.0", "--allow-plain-http"]
+    environment:
+      <<: *cloud
+      LLM_CLOUD_MODEL: ${MCP_MODEL:-openai/gpt-oss-20b}
+      LLM_MCP_PUBLIC_DEMO: "1"
+      LLM_MCP_PLAYGROUND: "1"
+      LLM_MCP_ALLOWED_ORIGINS: https://tools.${SITE_BASE:?set SITE_BASE}
+      LLM_MCP_POLICY: /etc/llm-mcp/policy.json
+      LLM_MCP_DATA: /data/mcp
+      LLM_MCP_USERS: /data/users.json
+      LLM_MCP_LOG_FORMAT: json
+    volumes: ["mcp:/data", "./policy.json:/etc/llm-mcp/policy.json:ro"]
+    mem_limit: 250m
+    networks: {cred: {aliases: [llm-mcp]}}
+
+secrets:
+  cloud_key:
+    file: ./cloud_key          # mode 400, owned by uid 10001 (deploy.sh)
+
+volumes:
+  docchat:
+  codeguide:
+  mcp:
+
+networks:
+  cred:
+    external: true
+    name: vm_default           # the Cred demo's network, where its Caddy runs

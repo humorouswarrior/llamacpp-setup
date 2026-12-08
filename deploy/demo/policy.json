@@ -1,0 +1,15 @@
+{
+  "version": "playground-1",
+  "description": "The hosted playground: anonymous visitors (group:public) may call only the tools that work on what they paste, never on the server's files.",
+  "groups": {},
+  "rules": [
+    {
+      "id": "public-playground",
+      "effect": "allow",
+      "principals": ["group:public"],
+      "tools": ["regex_build", "sql_build", "commit_message", "llm_status", "job_status", "job_list", "job_cancel"],
+      "paths": ["/nonexistent-no-server-paths/**"],
+      "description": "An allow rule with paths covers a call only if every path it touches matches: calls with a pasted schema or diff touch none, so they are allowed; any db, repo or file argument is refused."
+    }
+  ]
+}
