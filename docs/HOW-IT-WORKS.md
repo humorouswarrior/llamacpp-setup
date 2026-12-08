@@ -485,9 +485,9 @@ Each child gets that preset's flags plus the router's own (`--jinja -fa on -np 1
 version = 1
 
 [coder]
-model = /home/malaipaneer/models/coder/Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf
+model = ~/models/coder/Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf
 load-on-startup = true
-mmproj = /home/malaipaneer/models/coder/mmproj-F16.gguf
+mmproj = ~/models/coder/mmproj-F16.gguf
 c = 65536
 ctk = q8_0
 ctv = q8_0
@@ -523,7 +523,7 @@ The same sequence in the server log:
 ```text
 run: instance name=coder exited with status 0
 load: spawning server instance with name=fast on port 57777
-[57777] load_model: loading model '/home/malaipaneer/models/fast/gpt-oss-20b-MXFP4.gguf'
+[57777] load_model: loading model '~/models/fast/gpt-oss-20b-MXFP4.gguf'
 [57777] load_model: initializing, n_slots = 1, n_ctx_slot = 65536
 proxy_reques: proxying request to model fast on port 57777
 ```
@@ -788,7 +788,7 @@ Every claim above can be reproduced with tools already on this machine:
 
 | Claim | Command | Tool / test path |
 |---|---|---|
-| Model architecture (layers, experts, attention) | `python3 -c 'import sys; sys.path.insert(0,"/home/malaipaneer/llama.cpp/gguf-py"); from gguf import GGUFReader; r=GGUFReader(sys.argv[1]); [print(k, r.fields[k].contents()) for k in r.fields if k.split(".")[0] not in ("tokenizer",)]' <file.gguf>` | `~/llama.cpp/gguf-py/` |
+| Model architecture (layers, experts, attention) | `python3 -c 'import sys; import os; sys.path.insert(0,os.path.expanduser("~/llama.cpp/gguf-py")); from gguf import GGUFReader; r=GGUFReader(sys.argv[1]); [print(k, r.fields[k].contents()) for k in r.fields if k.split(".")[0] not in ("tokenizer",)]' <file.gguf>` | `~/llama.cpp/gguf-py/` |
 | GPU / CPU placement | `llama-fit-params -m <file.gguf> -c 65536 -ctk q8_0 -ctv q8_0 -fa on -np 1` | `~/llama.cpp/build/bin/llama-fit-params` |
 | GPU computes correctly | `~/llama.cpp/build/bin/test-backend-ops test -b Vulkan0 -o MUL_MAT_ID` (unload the model first) | `~/llama.cpp/build/bin/test-backend-ops` · ✅ 9,539/9,539 on 7 ops |
 | llama.cpp internals pass | `ctest --test-dir ~/llama.cpp/build -j6` | `~/llama.cpp/build/bin/test-*` (51 programs), `~/llama.cpp/tests/` · ⚠️ 62/64 (failures unrelated) |

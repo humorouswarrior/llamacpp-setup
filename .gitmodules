@@ -12,4 +12,4 @@
 	url = https://github.com/humorouswarrior/codebase-guide.git
 [submodule "projects/mcp-server"]
 	path = projects/mcp-server
-	url = https://github.com/humorouswarrior/mcp-server.git
+	url = https://github.com/humorouswarrior/llm-mcp.git

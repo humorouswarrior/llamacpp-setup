@@ -6,7 +6,7 @@ checked with the real `systemd-analyze verify`.
 
   python3 tests/test_llm_service.py
 """
-import os, shutil, subprocess, tempfile, unittest
+import http.server, os, shutil, subprocess, tempfile, threading, unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LLM = os.path.join(REPO, "bin", "llm")
@@ -34,7 +34,27 @@ exit 0
 }
 
 
+class FakeModels(http.server.BaseHTTPRequestHandler):
+    """Answers `llm status`'s GET /models, so the tests never read (or need) the real server on 8080."""
+    def do_GET(self):
+        body = b'{"data":[{"id":"coder","status":{"value":"loaded"}}]}'
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
 class Service(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fake = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeModels)
+        threading.Thread(target=cls.fake.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fake.shutdown()
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="llm-service-")
         self.conf, self.state, self.bin = (os.path.join(self.tmp, d) for d in ("config", "state", "bin"))
@@ -46,8 +66,9 @@ class Service(unittest.TestCase):
                 f.write(body)
             os.chmod(p, 0o755)
         self.env = {**os.environ, "XDG_CONFIG_HOME": self.conf, "FAKE_STATE": self.state,
-                    "PATH": self.bin + os.pathsep + os.environ["PATH"], "HOME": os.path.join(self.tmp, "home")}
-        # (after a start, `llm status` reads the real server's /models: read-only, and it changes nothing)
+                    "PATH": self.bin + os.pathsep + os.environ["PATH"], "HOME": os.path.join(self.tmp, "home"),
+                    "LLM_HOST": "127.0.0.1", "LLM_PORT": str(self.fake.server_address[1])}
+        # (after a start, `llm status` reads /models from FakeModels, not from a real server)
         self.unit = os.path.join(self.conf, "systemd", "user", "llm-server.service")
 
     def tearDown(self):

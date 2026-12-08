@@ -67,10 +67,10 @@ pie showData
 | 1 · Starter | 1.1 commit writer (**built**) · 1.10 regex/SQL builder (**built**) |
 | 2 · Intermediate | 2.1 code reviewer · 2.2 chat with a PDF (**built**) · 2.9 test writer |
 | 3 · Advanced | 3.2 codebase Q&A (built into `codeguide ask`, no embeddings needed) · 3.3 research agent (`urllib`) · 3.5 document intake (vision + JSON) · 3.6 CI helper (`git`, `docker`) · 3.7 evaluation harness |
-| 4 · Product | 4.8 codebase onboarding: **built** as [`codeguide`](../projects/codebase-guide/README.md) |
+| 4 · Product | 4.8 codebase onboarding: **built** as [`codeguide`](https://github.com/humorouswarrior/codebase-guide/blob/main/README.md) |
 | 5 · Moonshot | 5.2 multi-agent dev team: works, but slow (all agents share one model, one request at a time) |
 | 6 · Work track | 6.1 test log triage · 6.3 test plan writer · 6.5 gNSI policy explainer · 6.10 flaky test detective · 6.11 defect report drafter |
-| 7 · New stack | 7.1 MCP server: **built** as [`llm-mcp`](../projects/mcp-server/README.md), standard library only (no `mcp` package needed) |
+| 7 · New stack | 7.1 MCP server: **built** as [`llm-mcp`](https://github.com/humorouswarrior/llm-mcp/blob/main/README.md), standard library only (no `mcp` package needed) |
 
 ### 🟢 Works now after `pip install` (4)
 
@@ -137,7 +137,7 @@ flowchart LR
     end
 ```
 
-> 💡 **The single most valuable add-on is a small embedding model.** It unlocks **3 ideas** (3.1, 4.1 and 7.6). It's under 1 GB and runs on the CPU. (3.2 and 4.8 turned out not to need one: [`codeguide`](../projects/codebase-guide/HOW-IT-WORKS.md#7-why-no-embedding-model) finds the right code with keyword search plus cached file summaries.)
+> 💡 **The single most valuable add-on is a small embedding model.** It unlocks **3 ideas** (3.1, 4.1 and 7.6). It's under 1 GB and runs on the CPU. (3.2 and 4.8 turned out not to need one: [`codeguide`](https://github.com/humorouswarrior/codebase-guide/blob/main/HOW-IT-WORKS.md#7-why-no-embedding-model) finds the right code with keyword search plus cached file summaries.)
 
 ---
 
@@ -213,13 +213,13 @@ Small tools, made resume-worthy by what's around the prompt: every output is ver
 
 | # | Here? | Idea | What it does | Model | Uses | Difficulty |
 |---|---|---|---|---|---|---|
-| 1.1 | ✅ **built** | **Commit message writer** | `git diff --staged` → a conventional commit message. **Built:** [`projects/commit-writer/`](../projects/commit-writer/README.md), run as `git ai-commit`. | `fast` | text | ★ |
-| 1.10 | ✅ **built** | **Regex / SQL builder** | Plain English → a regex or SQL query, plus test cases. **Built:** [`projects/query-builder/`](../projects/query-builder/README.md), run as `qbuild`, with every answer verified locally. | `coder` | text | ★ |
+| 1.1 | ✅ **built** | **Commit message writer** | `git diff --staged` → a conventional commit message. **Built:** [`projects/commit-writer/`](https://github.com/humorouswarrior/commit-writer/blob/main/README.md), run as `git ai-commit`. | `fast` | text | ★ |
+| 1.10 | ✅ **built** | **Regex / SQL builder** | Plain English → a regex or SQL query, plus test cases. **Built:** [`projects/query-builder/`](https://github.com/humorouswarrior/query-builder/blob/main/README.md), run as `qbuild`, with every answer verified locally. | `coder` | text | ★ |
 
 > 🎯 **Recommended first project: 1.1, the commit message writer.** It's ~20 lines on top of the starter code, and you'll use it every day.
-> ✅ **Done:** it's built in [`projects/commit-writer/`](../projects/commit-writer/README.md). Stage changes and run `git ai-commit`. It has 24 passing tests, scores 52/52 on a 26-scenario quality evaluation, and takes ~2 s per message.
-> ✅ **Also built: 1.10, the regex/SQL builder,** in [`projects/query-builder/`](../projects/query-builder/README.md). Run `qbuild regex "…"` or `qbuild sql "…" --db file.db`. It has 28 passing tests and a hidden-answer accuracy evaluation: SQL 74/75 across models with no confidently-wrong answers, standard regex 80–85%.
-> ✅ **Also built: 2.2, chat with a PDF / document,** in [`projects/doc-chat/`](../projects/doc-chat/README.md). Run `docchat file.pdf "question"` or `docchat file.pdf` for a chat, or **`docchat-ui` for a browser interface** (saved chats, drag and drop, click a citation to see the quote highlighted on the page). It handles several files or whole folders, scanned PDFs (automatic OCR) and documents of any size (searched, or summarised in parts). It has 35 passing tests and an 80-question evaluation: 29/29 on the standard set with every model, 33/37 on the hard set with `coder` (up from 25/37), no made-up answers with `coder`, and every quote verified against the document.
+> ✅ **Done:** it's built in [`projects/commit-writer/`](https://github.com/humorouswarrior/commit-writer/blob/main/README.md). Stage changes and run `git ai-commit`. It has 24 passing tests, scores 52/52 on a 26-scenario quality evaluation, and takes ~2 s per message.
+> ✅ **Also built: 1.10, the regex/SQL builder,** in [`projects/query-builder/`](https://github.com/humorouswarrior/query-builder/blob/main/README.md). Run `qbuild regex "…"` or `qbuild sql "…" --db file.db`. It has 28 passing tests and a hidden-answer accuracy evaluation: SQL 74/75 across models with no confidently-wrong answers, standard regex 80–85%.
+> ✅ **Also built: 2.2, chat with a PDF / document,** in [`projects/doc-chat/`](https://github.com/humorouswarrior/doc-chat/blob/main/README.md). Run `docchat file.pdf "question"` or `docchat file.pdf` for a chat, or **`docchat-ui` for a browser interface** (saved chats, drag and drop, click a citation to see the quote highlighted on the page). It handles several files or whole folders, scanned PDFs (automatic OCR) and documents of any size (searched, or summarised in parts). It has 35 passing tests and an 80-question evaluation: 29/29 on the standard set with every model, 33/37 on the hard set with `coder` (up from 25/37), no made-up answers with `coder`, and every quote verified against the document.
 
 ---
 
@@ -230,7 +230,7 @@ Now add **long documents, a review loop, and generated code that must pass befor
 | # | Here? | Idea | What it does | Model | Uses | Difficulty |
 |---|---|---|---|---|---|---|
 | 2.1 | ✅ | **Pre-commit code reviewer** | A git hook reviews the staged diff for bugs, secrets and style; blocks on severe issues | `coder` | long context, JSON | ★★ |
-| 2.2 | ✅ **built** | **Chat with a PDF / document** | `pdftotext` a manual or paper (fits in 64k) → ask questions with page citations. **Built:** [`projects/doc-chat/`](../projects/doc-chat/README.md), run as `docchat`; every quote is checked against the document. | `chat` | long context | ★★ |
+| 2.2 | ✅ **built** | **Chat with a PDF / document** | `pdftotext` a manual or paper (fits in 64k) → ask questions with page citations. **Built:** [`projects/doc-chat/`](https://github.com/humorouswarrior/doc-chat/blob/main/README.md), run as `docchat`; every quote is checked against the document. | `chat` | long context | ★★ |
 | 2.9 | ✅ | **Test writer** | Point it at a Python/JS module → generates unit tests, runs them, keeps the passing ones | `coder` | code, loop | ★★★ |
 
 **Pattern: tool calling (3.8, 6.9).** The model never runs anything itself. It asks your code to, and your code decides what's allowed:
@@ -262,7 +262,7 @@ sequenceDiagram
 | # | Here? | Idea | What it does | Model | Uses | Difficulty |
 |---|---|---|---|---|---|---|
 | 3.1 | 🟡 | **Private knowledge base (RAG)** | Index your notes, docs and PDFs; ask questions across all of them with sources. *Needs an embedding model.* | `chat` + embeddings | retrieval | ★★★ |
-| 3.2 | ✅ **built** | **Codebase Q&A** | "Where is auth handled? What calls `pay()`?" over a whole repo, with file:line answers. **Built** into [`codeguide ask` / `chat`](../projects/codebase-guide/README.md), without an embedding model. | `coder` + embeddings | retrieval, long context | ★★★ |
+| 3.2 | ✅ **built** | **Codebase Q&A** | "Where is auth handled? What calls `pay()`?" over a whole repo, with file:line answers. **Built** into [`codeguide ask` / `chat`](https://github.com/humorouswarrior/codebase-guide/blob/main/README.md), without an embedding model. | `coder` + embeddings | retrieval, long context | ★★★ |
 | 3.3 | ✅ | **Personal research agent** | Topic → plans searches → reads pages (allow-listed fetch) → writes a cited report | `coder` | tools, multi-step | ★★★★ |
 | 3.5 | ✅ | **Document intake pipeline** | Folder watcher: invoices, IDs and forms (scans/photos) → validated JSON → spreadsheet/database | `coder` | vision + JSON schema | ★★★ |
 | 3.6 | ✅ | **Self-healing CI helper** | When tests fail, the agent reads the failure, proposes a patch on a branch, re-runs tests, opens a PR draft | `coder` | tools, loop | ★★★★ |
@@ -355,7 +355,7 @@ flowchart LR
 - **Edge:** "your meetings never leave your laptop" is a strong promise; cloud notetakers are a privacy concern for many companies.
 
 ### 4.8 "Explain my codebase" onboarding tool ★★★★
-> ✅ **Built:** [`projects/codebase-guide/`](../projects/codebase-guide/README.md), run as `codeguide`. It turned out **not to need an embedding model**: keyword search over code, file paths and cached file summaries found the right file for all 29 evaluation questions and 8/8 paraphrased ones, with no extra memory. On the 35-question evaluation `coder` scored 27/29, with 6/6 "not found" for questions the code can't answer, 0 made-up answers, and 0 invented names in the generated docs.
+> ✅ **Built:** [`projects/codebase-guide/`](https://github.com/humorouswarrior/codebase-guide/blob/main/README.md), run as `codeguide`. It turned out **not to need an embedding model**: keyword search over code, file paths and cached file summaries found the right file for all 29 evaluation questions and 8/8 paraphrased ones, with no extra memory. On the 35-question evaluation `coder` scored 27/29, with 6/6 "not found" for questions the code can't answer, 0 made-up answers, and 0 invented names in the generated docs.
 
 **Pitch:** point it at a repo and get an architecture map, module guides and a Q&A bot for new developers.
 - **Model:** `coder` · **Uses:** RAG over code, diagrams (Mermaid output), long context
@@ -543,7 +543,7 @@ They aren't tied to the job, but most of them build on what's here: the tools in
 
 | # | Here? | Idea | What you build | New technology | Builds on | Difficulty |
 |---|---|---|---|---|---|---|
-| 7.1 | ✅ **built** | **MCP server for your tools** | `codeguide`, `docchat`, `qbuild` and `git ai-commit` exposed as Model Context Protocol tools, so Claude Code (already running on these local models) and other MCP clients can call them. **Built:** [`projects/mcp-server/`](../projects/mcp-server/README.md), run as `llm-mcp` | **MCP** (JSON-RPC over stdio / HTTP) | every built tool | ★★★ |
+| 7.1 | ✅ **built** | **MCP server for your tools** | `codeguide`, `docchat`, `qbuild` and `git ai-commit` exposed as Model Context Protocol tools, so Claude Code (already running on these local models) and other MCP clients can call them. **Built:** [`projects/mcp-server/`](https://github.com/humorouswarrior/llm-mcp/blob/main/README.md), run as `llm-mcp` | **MCP** (JSON-RPC over stdio / HTTP) | every built tool | ★★★ |
 | 7.2 | 🟡 | **Observability for the LLM stack** | Dashboards and alerts for tokens/s, queue depth, cache hit rate, per-tool latency and **verification failure rate**, with traces that follow one job from API to model and back | **Prometheus, Grafana, OpenTelemetry** | llama-server's `--metrics`, 6.7 | ★★★ |
 | 7.3 | 🟢 | **gRPC front for the tools** | A `.proto` API for the tools with server-streaming answers, a Python server, a Go client, and mutual TLS | **gRPC, protobuf, mTLS** (gNMI's own transport) | 6.7, 6.8 | ★★★ |
 | 7.4 | 🟡 | **Kubernetes deployment** | The 6.7 service on a local cluster: a Helm chart, health and readiness probes, a Redis StatefulSet, workers autoscaled on queue length, rolling upgrades without lost jobs. llama-server stays on the host (the GPU) | **Kubernetes (kind), Helm, KEDA** | 6.7 | ★★★★ |
@@ -557,7 +557,7 @@ They aren't tied to the job, but most of them build on what's here: the tools in
 
 ### The ideas in more detail
 
-**7.1 MCP server for your tools** ★★★ (✅ **built**: [`projects/mcp-server/`](../projects/mcp-server/README.md))
+**7.1 MCP server for your tools** ★★★ (✅ **built**: [`projects/mcp-server/`](https://github.com/humorouswarrior/llm-mcp/blob/main/README.md))
 - **Built as** `llm-mcp`: 12 tools (`codebase_*`, `documents_*`, `regex_build`, `sql_build`, `commit_message`, `llm_status`), each returning its verification status. Standard library only, over stdio and Streamable HTTP.
 - **New skills it took:** the protocol and its revisions; scheduling one GPU slot for many callers (a bounded queue, cancellation, progress notifications); caches with change detection; the HTTP transport's sessions and security.
 - **Measured result:** 50/50 tests through the real transports (including robustness against a stuck LLM server and hostile input), the official MCP SDK as the client, and Claude Code end to end. 439 searches/s on llama.cpp over stdio, 124/s with 8 HTTP clients. The first benchmark (15/s) led to a 13× faster search in codeguide itself.
@@ -620,7 +620,7 @@ They aren't tied to the job, but most of them build on what's here: the tools in
 | Batfish | 7.10 | "LLM-proposed network changes verified for reachability before applying" |
 | GitHub Actions / DuckDB | 7.11 | "GPU evaluation CI with variance-aware regression gating" |
 
-> ✅ **7.1 is built:** [`projects/mcp-server/`](../projects/mcp-server/README.md). `claude mcp add --scope user llm-tools -- llm-mcp` gives Claude Code all 11 tools plus a status tool. 50/50 tests, including the official MCP SDK as the client and a fault-injection suite (a stuck LLM server, hostile input, broken tools); 439 searches/s on llama.cpp over stdio. Building it also made codeguide's search 13× faster.
+> ✅ **7.1 is built:** [`projects/mcp-server/`](https://github.com/humorouswarrior/llm-mcp/blob/main/README.md). `claude mcp add --scope user llm-tools -- llm-mcp` gives Claude Code all 11 tools plus a status tool. 50/50 tests, including the official MCP SDK as the client and a fault-injection suite (a stuck LLM server, hostile input, broken tools); 439 searches/s on llama.cpp over stdio. Building it also made codeguide's search 13× faster.
 > 🎯 **Next: 7.2 or 7.6**, depending on whether you'd rather go towards infrastructure or towards retrieval.
 
 ---
